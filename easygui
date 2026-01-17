@@ -1,0 +1,246 @@
+import random
+import easygui
+
+# ===== CONSTANTS =====
+START_MONEY = 100
+MIN_BET = 5
+MAX_BET = 50
+
+
+# ===== GUI FUNCTIONS =====
+def ask_yes_no(question):
+    choice = easygui.buttonbox(question, choices=["Yes", "No"])
+    return choice == "Yes"
+
+
+def ask_number(question, low, high):
+    while True:
+        answer = easygui.enterbox(f"{question}\n({low}–{high})")
+        if answer is None:
+            return low
+        if answer.isdigit():
+            num = int(answer)
+            if low <= num <= high:
+                return num
+
+
+def show_message(text):
+    easygui.msgbox(text, title="BlackJack")
+
+
+def show_table(player, dealer):
+    show_message(f"{player}\n\n{dealer}")
+
+
+# ===== CARD SYSTEM =====
+class Card:
+    RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
+    SUITS = ["♠", "♣", "♥", "♦"]
+
+    def __init__(self, rank, suit):
+        self.rank = rank
+        self.suit = suit
+
+    def __str__(self):
+        return self.rank + self.suit
+
+
+class PositionableCard(Card):
+    def __init__(self, rank, suit, face_up=True):
+        super().__init__(rank, suit)
+        self.face_up = face_up
+
+    def flip(self):
+        self.face_up = not self.face_up
+
+    def __str__(self):
+        return super().__str__() if self.face_up else "XX"
+
+
+class BJCard(PositionableCard):
+    def value(self):
+        if not self.face_up:
+            return None
+        if self.rank == "A":
+            return 1
+        if self.rank in ("J", "Q", "K"):
+            return 10
+        return int(self.rank)
+
+
+class Hand:
+    def __init__(self):
+        self.cards = []
+
+    def add(self, card):
+        self.cards.append(card)
+
+    def clear(self):
+        self.cards = []
+
+    def __str__(self):
+        return " ".join(str(c) for c in self.cards) if self.cards else "<empty>"
+
+
+class Deck(Hand):
+    def populate(self):
+        self.cards = [BJCard(rank, suit)
+                      for suit in Card.SUITS
+                      for rank in Card.RANKS]
+
+    def shuffle(self):
+        random.shuffle(self.cards)
+
+    def deal(self, hands, per_hand=1):
+        for _ in range(per_hand):
+            for hand in hands:
+                hand.add(self.cards.pop())
+
+
+# ===== BLACKJACK HANDS =====
+class BJHand(Hand):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    @property
+    def total(self):
+        total = 0
+        aces = 0
+
+        for card in self.cards:
+            value = card.value()
+            if value is None:
+                return None
+            total += value
+            if value == 1:
+                aces += 1
+
+        while aces and total <= 11:
+            total += 10
+            aces -= 1
+
+        return total
+
+    def is_busted(self):
+        return self.total > 21
+
+    def __str__(self):
+        text = f"{self.name}: {super().__str__()}"
+        if self.total is not None:
+            text += f" ({self.total})"
+        return text
+
+
+class BJPlayer(BJHand):
+    def __init__(self, name):
+        super().__init__(name)
+        self.money = START_MONEY
+        self.bet = 0
+
+    def place_bet(self):
+        self.bet = ask_number(
+            f"{self.name}\nMoney: {self.money}\nPlace bet",
+            MIN_BET,
+            min(MAX_BET, self.money)
+        )
+        self.money -= self.bet
+
+    def wants_card(self, dealer):
+        return ask_yes_no(f"{self}\n\n{dealer}\n\nTake another card?")
+
+    def win(self, multiplier=2):
+        self.money += int(self.bet * multiplier)
+        show_message(f"{self.name} wins!\nMoney: {self.money}")
+
+    def lose(self):
+        show_message(f"{self.name} loses.\nMoney: {self.money}")
+
+    def push(self):
+        self.money += self.bet
+        show_message(f"{self.name} draw.\nMoney: {self.money}")
+
+
+class BJDealer(BJHand):
+    def is_hitting(self):
+        return self.total < 17
+
+    def flip_first_card(self):
+        self.cards[0].flip()
+
+
+# ===== GAME =====
+class BJGame:
+    def __init__(self, names):
+        self.players = [BJPlayer(name) for name in names]
+        self.dealer = BJDealer("Dealer")
+        self.deck = Deck()
+        self.deck.populate()
+        self.deck.shuffle()
+
+    def play(self):
+        if len(self.deck.cards) < 15:
+            self.deck.populate()
+            self.deck.shuffle()
+
+        for p in self.players:
+            if p.money < MIN_BET:
+                show_message(f"{p.name} is out of money!")
+                return
+            p.place_bet()
+
+        self.deck.deal(self.players + [self.dealer], 2)
+        self.dealer.flip_first_card()
+
+        for p in self.players:
+            show_table(p, self.dealer)
+
+            if p.total == 21:
+                p.win(2.5)
+                p.clear()
+                self.dealer.clear()
+                return
+
+            while not p.is_busted() and p.wants_card(self.dealer):
+                self.deck.deal([p])
+                show_table(p, self.dealer)
+
+        self.dealer.flip_first_card()
+        show_message(str(self.dealer))
+
+        while self.dealer.is_hitting():
+            self.deck.deal([self.dealer])
+            show_message(str(self.dealer))
+
+        for p in self.players:
+            if p.is_busted():
+                p.lose()
+            elif self.dealer.is_busted() or p.total > self.dealer.total:
+                p.win()
+            elif p.total < self.dealer.total:
+                p.lose()
+            else:
+                p.push()
+
+        for p in self.players:
+            p.clear()
+        self.dealer.clear()
+
+
+# ===== MAIN =====
+def main():
+    show_message("Welcome to BlackJack!")
+
+    count = ask_number("How many players?", 1, 5)
+    names = [easygui.enterbox(f"Enter name for player {i+1}") for i in range(count)]
+
+    game = BJGame(names)
+
+    while ask_yes_no("Play a round?"):
+        game.play()
+
+    show_message("Game over!")
+
+
+if __name__ == "__main__":
+    main()
